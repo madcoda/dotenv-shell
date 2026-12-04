@@ -69,10 +69,12 @@ DOUBLE="hello # world" # comment
 APOSTROPHE=don't
 PIPE=a|b; c & d > e
 export EXPORTED = yes
+export = literal-export
+GLOB=*?[a-z]
 ENV
 expect 'whitespace, comments, quotes and metacharacters' \
-    '|a=1 b=2 c=3|hello#world|literal $PATH # \\ text|hello # world|don'"'"'t|a|b; c & d > e|yes' \
-    run "$test_shell" -c 'printf "%s|%s|%s|%s|%s|%s|%s|%s" "$EMPTY" "$SPACES" "$HASH" "$SINGLE" "$DOUBLE" "$APOSTROPHE" "$PIPE" "$EXPORTED"'
+    '|a=1 b=2 c=3|hello#world|literal $PATH # \\ text|hello # world|don'"'"'t|a|b; c & d > e|yes|literal-export|*?[a-z]' \
+    run "$test_shell" -c 'printf "%s|%s|%s|%s|%s|%s|%s|%s|%s|%s" "$EMPTY" "$SPACES" "$HASH" "$SINGLE" "$DOUBLE" "$APOSTROPHE" "$PIPE" "$EXPORTED" "$export" "$GLOB"'
 
 cat > "$test_file" <<'ENV'
 BASE=hello
@@ -129,7 +131,7 @@ reject 'loader rejects extra arguments' source_run '. "$SCRIPT"; dotenv_load --o
 
 printf 'GOOD=new\nINVALID-NAME=secret-value\n' > "$test_file"
 expect 'failed load leaves environment untouched' 'old|1' \
-    source_run 'GOOD=old; . "$SCRIPT"; if dotenv_load --override 2>/dev/null; then exit 1; else status=$?; fi; printf "%s|%s" "$GOOD" "$status"'
+    source_run 'GOOD=old; . "$SCRIPT"; if dotenv_load --override 2>/dev/null; then exit 1; else rc=$?; fi; printf "%s|%s" "$GOOD" "$rc"'
 reject 'malformed file blocks command' run "$test_shell" -c 'printf command-ran'
 case $(cat "$test_dir/stderr") in
     *"$test_file:2: invalid variable name"*) ;;
@@ -167,6 +169,13 @@ if "$test_shell" -c '[ -n "${BASH_VERSION-}" ]'; then
     reject 'Bash typed references are rejected before lookup' \
         source_run 'declare -a REFERENCE; . "$SCRIPT"; dotenv_load'
 fi
+printf '%s\n' 'VALUE=updated' > "$test_file"
+reject 'readonly variables are rejected with a formatted diagnostic' \
+    source_run 'readonly VALUE=original; . "$SCRIPT"; dotenv_load --override'
+case $(cat "$test_dir/stderr") in
+    *"$test_file:1: typed or readonly shell variables are unsupported"*) ;;
+    *) printf 'FAIL: missing readonly diagnostic\n' >&2; exit 1 ;;
+esac
 
 rm "$test_file"
 reject 'missing main file blocks command' run "$test_shell" -c 'printf command-ran'
@@ -199,9 +208,21 @@ Existing environment values win unless --override is used.
 Options: --help, --version, --override, --' \
     env -i DOTENV_FILE=/nonexistent "$test_shell" "$test_root/dotenv.sh" --help
 
+# Test large values (4KB) across unquoted, single-quoted, and double-quoted forms.
+test_chunk='0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+test_chunk=$test_chunk$test_chunk$test_chunk$test_chunk
+test_chunk=$test_chunk$test_chunk$test_chunk$test_chunk
+test_large=$test_chunk$test_chunk$test_chunk$test_chunk
+printf 'BIG_UQ=%s\nBIG_SQ='\''%s'\''\nBIG_DQ="%s"\n' "$test_large" "$test_large" "$test_large" > "$test_file"
+expect 'large 4KB values parse cleanly' '4096|4096|4096' \
+    run "$test_shell" -c 'printf "%s|%s|%s" "${#BIG_UQ}" "${#BIG_SQ}" "${#BIG_DQ}"'
+
 # Test the installed executable name and default file selection.
+printf 'VALUE=loaded\n' > "$test_file"
 cp "$test_root/dotenv.sh" "$test_dir/dotenv"
 cp "$test_file" "$test_dir/.env"
 expect 'installed dotenv finds .env in the working directory' loaded \
     env -i PATH="$PATH" "$test_shell" -c 'cd "$1"; ./dotenv /bin/sh -c '\''printf %s "$VALUE"'\' child "$test_dir"
+expect 'empty DOTENV_FILE falls back to .env' loaded \
+    env -i PATH="$PATH" DOTENV_FILE='' "$test_shell" -c 'cd "$1"; ./dotenv /bin/sh -c '\''printf %s "$VALUE"'\' child "$test_dir"
 printf 'Passed %s checks with %s\n' "$test_count" "$test_shell"

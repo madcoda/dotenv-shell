@@ -4,9 +4,9 @@
 
 Load `.env` files for any command with one portable shell script.
 
-**No runtime dependencies beyond a POSIX shell.** Works with Bash, Dash, and
-BusyBox ash on macOS and Linux. Useful for scripts, Makefiles, CI jobs, and small
-containers.
+**No runtime dependencies beyond a POSIX shell.** Works with Bash, Dash, Zsh,
+and BusyBox ash on macOS and Linux. Useful for scripts, Makefiles, CI jobs, and
+small containers.
 
 ## Install
 
@@ -49,9 +49,9 @@ dotenv --override -- my_command
 options. Arguments are passed through unchanged, and dotenv replaces itself
 with the command, preserving its exit status and signal behavior.
 
-The file paths are relative to the working directory. The main file defaults to
-`.env`; a nonempty `DOTENV_DEFAULT` selects an optional defaults file. Every
-selected file must exist and be readable. Invalid configuration stops the
+The file paths are relative to the working directory. An unset or empty
+`DOTENV_FILE` defaults to `.env`; a nonempty `DOTENV_DEFAULT` selects an
+optional defaults file. Every selected file must exist and be readable. Invalid configuration stops the
 command with a diagnostic on stderr containing the filename and line number,
 without printing values. Successful loading produces no output.
 
@@ -95,9 +95,10 @@ variables, including unexported ones, are preserved and exported when their keys
 appear in a file. A parse failure returns nonzero before applying any variables.
 The loader preserves positional arguments, shell options, and unrelated variables.
 
-POSIX shells have no standard way to detect sourcing. The script recognizes the
-executable names `dotenv` and `dotenv.sh`; if your **calling script** has either
-name, explicitly select source-only mode:
+POSIX shells have no standard way to detect sourcing. Zsh and Bash detect
+sourcing automatically; in other shells, the script recognizes the executable
+names `dotenv` and `dotenv.sh`. If your **calling script** has either name in a
+plain POSIX shell, explicitly select source-only mode:
 
 ```sh
 DOTENV_SOURCE_ONLY=1 . /path/to/dotenv.sh
@@ -162,6 +163,7 @@ contents are never evaluated as shell code.
   Missing-file messages go to stderr, rather than stdout.
 - Running dotenv without a command reports a usage error. Use `dotenv_load` to
   update the current shell.
+- `VERBOSE=1` debug logging has been removed; successful runs produce no output.
 
 ## Development
 

@@ -9,7 +9,9 @@ dotenv__error() {
 
 dotenv__name() {
     case $1 in
-        ''|[!a-zA-Z_]*|*[!a-zA-Z0-9_]*) return 1 ;;
+        ''|[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_]*|*[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_]*)
+            return 1
+            ;;
     esac
 }
 
@@ -35,6 +37,13 @@ dotenv__variable() {
                     ;;
             esac
         fi
+    else
+        case ${dotenv__readonly-} in
+            *"|$1|"*)
+                dotenv__error 'typed or readonly shell variables are unsupported'
+                return 1
+                ;;
+        esac
     fi
 }
 
@@ -65,10 +74,10 @@ dotenv__expand() {
                 return 1
             }
             ;;
-        [a-zA-Z_]*)
+        [ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_]*)
             while :; do
                 case $dotenv__text in
-                    [a-zA-Z0-9_]*)
+                    [ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_]*)
                         dotenv__char=${dotenv__text%"${dotenv__text#?}"}
                         dotenv__name=$dotenv__name$dotenv__char
                         dotenv__text=${dotenv__text#?}
@@ -94,46 +103,79 @@ dotenv__value() {
         \"*) dotenv__mode=double; dotenv__text=${dotenv__text#?} ;;
         \'*) dotenv__mode=single; dotenv__text=${dotenv__text#?} ;;
     esac
-    dotenv__previous=
-    dotenv__pending=
-    while [ -n "$dotenv__text" ]; do
-        dotenv__char=${dotenv__text%"${dotenv__text#?}"}
-        dotenv__text=${dotenv__text#?}
-        case $dotenv__mode:$dotenv__char in
-            single:\'|double:\") dotenv__closed=1; break ;;
-            double:\\)
-                case $dotenv__text in
-                    \"*|\\*|'$'*)
-                        dotenv__char=${dotenv__text%"${dotenv__text#?}"}
-                        dotenv__text=${dotenv__text#?}
-                        dotenv__value=$dotenv__value$dotenv__char
-                        continue
-                        ;;
-                esac
-                ;;
-            unquoted:'#')
-                case $dotenv__previous in
-                    ''|' '|"$dotenv__tab") break ;;
-                esac
-                ;;
-        esac
-        dotenv__previous=$dotenv__char
-        if [ "$dotenv__mode" = unquoted ]; then
-            case $dotenv__char in
-                ' '|"$dotenv__tab")
-                    dotenv__pending=$dotenv__pending$dotenv__char
-                    continue
+    case $dotenv__mode in
+        single)
+            case $dotenv__text in
+                *\'*)
+                    dotenv__value=${dotenv__text%%\'*}
+                    dotenv__text=${dotenv__text#*\'}
+                    dotenv__closed=1
                     ;;
             esac
-            dotenv__value=$dotenv__value$dotenv__pending
+            ;;
+        double)
+            while [ -n "$dotenv__text" ]; do
+                dotenv__chunk=${dotenv__text%%[\"\\\$]*}
+                if [ -n "$dotenv__chunk" ]; then
+                    dotenv__value=$dotenv__value$dotenv__chunk
+                    dotenv__text=${dotenv__text#"$dotenv__chunk"}
+                    continue
+                fi
+                dotenv__char=${dotenv__text%"${dotenv__text#?}"}
+                dotenv__text=${dotenv__text#?}
+                case $dotenv__char in
+                    \") dotenv__closed=1; break ;;
+                    \\)
+                        case $dotenv__text in
+                            \"*|\\*|'$'*)
+                                dotenv__char=${dotenv__text%"${dotenv__text#?}"}
+                                dotenv__text=${dotenv__text#?}
+                                dotenv__value=$dotenv__value$dotenv__char
+                                ;;
+                            *) dotenv__value=$dotenv__value\\ ;;
+                        esac
+                        ;;
+                    '$') dotenv__expand || return 1 ;;
+                esac
+            done
+            ;;
+        unquoted)
+            dotenv__previous=
             dotenv__pending=
-        fi
-        if [ "$dotenv__mode" != single ] && [ "$dotenv__char" = '$' ]; then
-            dotenv__expand || return 1
-        else
-            dotenv__value=$dotenv__value$dotenv__char
-        fi
-    done
+            while [ -n "$dotenv__text" ]; do
+                dotenv__chunk=${dotenv__text%%[" $dotenv__tab#\$"]*}
+                if [ -n "$dotenv__chunk" ]; then
+                    dotenv__value=$dotenv__value$dotenv__pending$dotenv__chunk
+                    dotenv__pending=
+                    dotenv__previous=x
+                    dotenv__text=${dotenv__text#"$dotenv__chunk"}
+                    continue
+                fi
+                dotenv__char=${dotenv__text%"${dotenv__text#?}"}
+                dotenv__text=${dotenv__text#?}
+                case $dotenv__char in
+                    '#')
+                        case $dotenv__previous in
+                            ''|' '|"$dotenv__tab") break ;;
+                        esac
+                        dotenv__value=$dotenv__value$dotenv__pending'#'
+                        dotenv__pending=
+                        dotenv__previous='#'
+                        ;;
+                    ' '|"$dotenv__tab")
+                        dotenv__pending=$dotenv__pending$dotenv__char
+                        dotenv__previous=$dotenv__char
+                        ;;
+                    '$')
+                        dotenv__value=$dotenv__value$dotenv__pending
+                        dotenv__pending=
+                        dotenv__previous='$'
+                        dotenv__expand || return 1
+                        ;;
+                esac
+            done
+            ;;
+    esac
     if [ "$dotenv__mode" != unquoted ]; then
         [ "$dotenv__closed" = 1 ] || {
             dotenv__error 'unclosed quote (multiline values are unsupported)'
@@ -168,6 +210,36 @@ dotenv__emit() (
     dotenv__override=$1
     shift
     dotenv__seen='|'
+    dotenv__readonly='|'
+    if [ -z "${BASH_VERSION-}" ]; then
+        dotenv__ro_list=$(readonly -p 2>/dev/null || :)
+        if [ -n "$dotenv__ro_list" ]; then
+            dotenv__nl=$(printf '\nX')
+            dotenv__nl=${dotenv__nl%X}
+            while :; do
+                case $dotenv__ro_list in
+                    *"$dotenv__nl"*)
+                        dotenv__ro_line=${dotenv__ro_list%%"$dotenv__nl"*}
+                        dotenv__ro_list=${dotenv__ro_list#*"$dotenv__nl"}
+                        ;;
+                    *)
+                        dotenv__ro_line=$dotenv__ro_list
+                        dotenv__ro_list=
+                        ;;
+                esac
+                case $dotenv__ro_line in
+                    'readonly '*|'typeset -'*r*' '*)
+                        dotenv__ro_line=${dotenv__ro_line%%=*}
+                        dotenv__ro_line=${dotenv__ro_line##* }
+                        if dotenv__name "$dotenv__ro_line"; then
+                            dotenv__readonly=$dotenv__readonly$dotenv__ro_line'|'
+                        fi
+                        ;;
+                esac
+                [ -n "$dotenv__ro_list" ] || break
+            done
+        fi
+    fi
     dotenv__tab=$(printf '\t')
     dotenv__cr=$(printf '\r')
     for dotenv__file do
@@ -183,8 +255,12 @@ dotenv__emit() (
             case $dotenv__text in
                 ''|'#'*) continue ;;
                 'export '*|"export$dotenv__tab"*)
-                    dotenv__text=${dotenv__text#export}
-                    dotenv__trim_left
+                    dotenv__rest=${dotenv__text#export}
+                    dotenv__rest=${dotenv__rest#"${dotenv__rest%%[!" $dotenv__tab"]*}"}
+                    case $dotenv__rest in
+                        '='*) ;;
+                        *) dotenv__text=$dotenv__rest ;;
+                    esac
                     ;;
             esac
             case $dotenv__text in
@@ -242,9 +318,9 @@ dotenv_load() {
         *) printf 'dotenv: usage: dotenv_load [--override]\n' >&2; return 2 ;;
     esac
     if [ -n "${DOTENV_DEFAULT-}" ]; then
-        set -- "$1" "$DOTENV_DEFAULT" "${DOTENV_FILE-.env}"
+        set -- "$1" "$DOTENV_DEFAULT" "${DOTENV_FILE:-.env}"
     else
-        set -- "$1" "${DOTENV_FILE-.env}"
+        set -- "$1" "${DOTENV_FILE:-.env}"
     fi
     # The assignment's status must be preserved without a global variable.
     # Run a small subshell that emits a status argument followed by quoted data.
@@ -291,10 +367,28 @@ dotenv__main() {
     exec "$@"
 }
 
-# POSIX has no standard sourced-file indicator. Use the supported executable
-# names; callers named dotenv or dotenv.sh must set DOTENV_SOURCE_ONLY=1.
+# POSIX has no standard sourced-file indicator. Use Zsh and Bash indicators
+# when available, and fall back to the supported executable names; callers
+# named dotenv or dotenv.sh in other shells must set DOTENV_SOURCE_ONLY=1.
 if [ "${DOTENV_SOURCE_ONLY-}" != 1 ]; then
-    case ${0##*/} in
-        dotenv|dotenv.sh) dotenv__main "$@"; exit "$?" ;;
-    esac
+    if [ -n "${ZSH_VERSION-}" ]; then
+        case ${ZSH_EVAL_CONTEXT-} in
+            *:file*) ;;
+            *)
+                case ${0##*/} in
+                    dotenv|dotenv.sh) dotenv__main "$@"; exit "$?" ;;
+                esac
+                ;;
+        esac
+    elif [ -n "${BASH_VERSION-}" ]; then
+        if eval '[ "${BASH_SOURCE[0]-}" = "$0" ]'; then
+            case ${0##*/} in
+                dotenv|dotenv.sh) dotenv__main "$@"; exit "$?" ;;
+            esac
+        fi
+    else
+        case ${0##*/} in
+            dotenv|dotenv.sh) dotenv__main "$@"; exit "$?" ;;
+        esac
+    fi
 fi
