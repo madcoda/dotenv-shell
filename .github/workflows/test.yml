@@ -1,0 +1,43 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  shells:
+    name: ${{ matrix.os }} / ${{ matrix.shell }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            shell: /bin/bash
+          - os: ubuntu-latest
+            shell: /bin/dash
+          - os: macos-latest
+            shell: /bin/bash
+          - os: macos-latest
+            shell: /bin/sh
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - run: sh tests/dotenv-test.sh
+        env:
+          TEST_SHELL: ${{ matrix.shell }}
+
+  busybox:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Test BusyBox ash
+        run: docker run --rm -v "$PWD:/work:ro" -w /work -e TEST_SHELL=/bin/ash alpine:3.22 sh tests/dotenv-test.sh
+
+  shellcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - run: shellcheck dotenv.sh tests/dotenv-test.sh
