@@ -157,6 +157,12 @@ for test_special in RANDOM SECONDS OPTIND IFS PS4 BASH_ENV; do
     esac
 done
 if "$test_shell" -c '[ -n "${BASH_VERSION-}" ]'; then
+    printf '%s\n' "VALUE=don't" > "$test_file"
+    expect 'Bash keyword mode loads quietly and preserves apostrophes' "don't" \
+        source_run '. "$SCRIPT"; set -k; dotenv_load && printf %s "$VALUE"'
+    printf '%s\n' 'VALUE=2+3' > "$test_file"
+    reject 'Bash integer checks survive an unset BASH_VERSION' \
+        source_run 'unset BASH_VERSION; declare -i VALUE=0; . "$SCRIPT"; dotenv_load --override'
     printf '%s\n' 'VALUE=a[$(printf arithmetic-executed >&2)0]' > "$test_file"
     reject 'Bash integer attributes cannot evaluate assignments' \
         source_run 'declare -i VALUE=0; . "$SCRIPT"; dotenv_load --override'
@@ -168,6 +174,17 @@ if "$test_shell" -c '[ -n "${BASH_VERSION-}" ]'; then
     printf '%s\n' 'VALUE=$REFERENCE' > "$test_file"
     reject 'Bash typed references are rejected before lookup' \
         source_run 'declare -a REFERENCE; . "$SCRIPT"; dotenv_load'
+fi
+if "$test_shell" -c '[ -n "${ZSH_VERSION-}" ]'; then
+    printf '%s\n' 'GOOD=new' 'HISTSIZE=OTHER=99' > "$test_file"
+    expect 'Zsh rejects arithmetic before applying any exports' 'old|unset' \
+        source_run 'GOOD=old; . "$SCRIPT"; if dotenv_load --override 2>/dev/null; then exit 1; fi; printf "%s|%s" "$GOOD" "${OTHER-unset}"'
+    printf '%s\n' 'VALUE=2+3' > "$test_file"
+    reject 'Zsh rejects user-defined integers' \
+        source_run 'typeset -i VALUE=0; . "$SCRIPT"; dotenv_load --override'
+    printf '%s\n' 'VALUE=$REFERENCE' > "$test_file"
+    reject 'Zsh rejects typed references' \
+        source_run 'typeset -a REFERENCE; . "$SCRIPT"; dotenv_load'
 fi
 printf '%s\n' 'VALUE=updated' > "$test_file"
 reject 'readonly variables are rejected with a formatted diagnostic' \

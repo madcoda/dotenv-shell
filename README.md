@@ -107,9 +107,10 @@ dotenv_load
 
 Do not export `DOTENV_SOURCE_ONLY` when running dotenv as a command. Functions
 and variable names starting with `dotenv__` are reserved for internal use.
-Use ordinary scalar variables. Bash integer, array, nameref, and readonly
-variables are rejected because their assignment/lookup semantics differ from
-plain strings. Shell-special names (`BASH*`, `EUID`, `UID`, `PPID`, `SHELLOPTS`,
+Use ordinary scalar variables. Bash and Zsh reject integer, array, and readonly
+variables during loading, including references to them. The loader also rejects
+Bash namerefs and Zsh floating-point parameters because these types can change
+how values are read or assigned. Shell-special names (`BASH*`, `EUID`, `UID`, `PPID`, `SHELLOPTS`,
 `RANDOM`, `SRANDOM`, `SECONDS`, `LINENO`, `HISTCMD`, `OPTIND`, `OPTARG`, `IFS`,
 `PS0`–`PS4`, `PROMPT_COMMAND`, and `GLOBIGNORE`) are also rejected, including
 references to them. These checks prevent shell features from evaluating values

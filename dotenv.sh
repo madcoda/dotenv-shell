@@ -16,7 +16,7 @@ dotenv__name() {
 }
 
 # Some shell variables evaluate assignments or change shell execution behavior.
-# Bash also gives user variables integer/array/nameref attributes; reject these
+# Bash and Zsh also give user variables non-scalar attributes; reject these
 # before either indirect lookup or assignment, even when preserving their value.
 dotenv__variable() {
     case $1 in
@@ -24,7 +24,17 @@ dotenv__variable() {
         BASH*|EUID|UID|PPID|SHELLOPTS|RANDOM|SRANDOM|SECONDS|LINENO|HISTCMD|OPTIND|OPTARG|IFS|PS[0-4]|PROMPT_COMMAND|GLOBIGNORE)
             dotenv__error 'shell-special variables are unsupported'; return 1 ;;
     esac
-    if [ -n "${BASH_VERSION-}" ]; then
+    if [ "$dotenv__shell" = zsh ]; then
+        # Zsh's (P) follows the name in $1 and (t) returns only its type.
+        # Keep this expansion inside eval so other shells can parse the file.
+        eval 'dotenv__attributes=${(Pt)1-}' || return 1
+        case $dotenv__attributes in
+            *readonly*|integer*|float*|array*|association*)
+                dotenv__error 'typed or readonly shell variables are unsupported'
+                return 1
+                ;;
+        esac
+    elif [ "$dotenv__shell" = bash ]; then
         # Optional Bash builtin, used only when running in Bash.
         # shellcheck disable=SC3044
         if dotenv__declaration=$(command declare -p "$1" 2>/dev/null); then
@@ -211,7 +221,13 @@ dotenv__emit() (
     shift
     dotenv__seen='|'
     dotenv__readonly='|'
-    if [ -z "${BASH_VERSION-}" ]; then
+    # Identify the shell once, before file assignments can affect detection.
+    if [ -n "${ZSH_EVAL_CONTEXT-}" ] && (eval '[ -n "${(t)ZSH_EVAL_CONTEXT}" ]') 2>/dev/null; then
+        dotenv__shell='zsh'
+    elif [ -n "${BASH_VERSINFO-}" ]; then
+        dotenv__shell='bash'
+    else
+        dotenv__shell='sh'
         dotenv__ro_list=$(readonly -p 2>/dev/null || :)
         if [ -n "$dotenv__ro_list" ]; then
             dotenv__nl=$(printf '\nX')
@@ -294,8 +310,10 @@ dotenv__emit() (
                 esac
             fi
             export "$dotenv__key=$dotenv__value"
-            printf 'export %s=' "$dotenv__key"
-            dotenv__quote "$dotenv__value"
+            # With set -k, an unquoted NAME= leaves a bare export that prints
+            # the environment. Quote the complete argument, including the key.
+            printf 'export '
+            dotenv__quote "$dotenv__key=$dotenv__value"
             printf '\n'
         done < "$dotenv__file"
     done
