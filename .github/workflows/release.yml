@@ -1,0 +1,31 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Validate version and test
+        run: |
+          test "$(./dotenv.sh --version)" = "dotenv-shell ${GITHUB_REF_NAME#v}"
+          shellcheck dotenv.sh tests/dotenv-test.sh
+          TEST_SHELL=/bin/bash sh tests/dotenv-test.sh
+          TEST_SHELL=/bin/dash sh tests/dotenv-test.sh
+          docker run --rm -v "$PWD:/work:ro" -w /work -e TEST_SHELL=/bin/ash alpine:3.22 sh tests/dotenv-test.sh
+      - name: Package and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir dist
+          cp dotenv.sh dist/dotenv
+          cd dist
+          sha256sum dotenv > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" dotenv SHA256SUMS --verify-tag --generate-notes --title "$GITHUB_REF_NAME"
