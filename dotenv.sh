@@ -386,10 +386,12 @@ dotenv__main() {
     else
         dotenv_load || return 1
     fi
-    # Bash and Zsh parse exec options. Dash treats -- as a command name.
+    # Dash treats -- as a command name. Probe with lookup disabled so the
+    # probe cannot run a program named --. Zsh requires a command to probe.
     case $1 in
         -*)
-            if [ -n "${BASH_VERSINFO-}" ] || dotenv__is_zsh; then
+            # shellcheck disable=SC3038,SC2123
+            if dotenv__is_zsh || (PATH=/dev/null && exec --) 2>/dev/null; then
                 # shellcheck disable=SC3038
                 exec -- "$@"
             fi
