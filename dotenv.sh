@@ -21,7 +21,7 @@ dotenv__name() {
 dotenv__variable() {
     case $1 in
         dotenv__*) dotenv__error 'reserved variable name'; return 1 ;;
-        BASH*|EUID|UID|PPID|SHELLOPTS|RANDOM|SRANDOM|SECONDS|LINENO|HISTCMD|OPTIND|OPTARG|IFS|PS[0-4]|PROMPT_COMMAND|GLOBIGNORE)
+        BASH*|EUID|UID|PPID|SHELLOPTS|POSIXLY_CORRECT|RANDOM|SRANDOM|SECONDS|LINENO|HISTCMD|OPTIND|OPTARG|IFS|PS[0-4]|PROMPT_COMMAND|GLOBIGNORE)
             dotenv__error 'shell-special variables are unsupported'; return 1 ;;
     esac
     if [ "$dotenv__shell" = zsh ]; then
@@ -215,6 +215,10 @@ dotenv__quote() {
     done
 }
 
+dotenv__is_zsh() {
+    [ -n "${ZSH_EVAL_CONTEXT-}" ] && (eval '[ -n "${(t)ZSH_EVAL_CONTEXT}" ]') 2>/dev/null
+}
+
 # All parsing state and intermediate exports stay in this subshell.
 dotenv__emit() (
     dotenv__override=$1
@@ -222,7 +226,7 @@ dotenv__emit() (
     dotenv__seen='|'
     dotenv__readonly='|'
     # Identify the shell once, before file assignments can affect detection.
-    if [ -n "${ZSH_EVAL_CONTEXT-}" ] && (eval '[ -n "${(t)ZSH_EVAL_CONTEXT}" ]') 2>/dev/null; then
+    if dotenv__is_zsh; then
         dotenv__shell='zsh'
     elif [ -n "${BASH_VERSINFO-}" ]; then
         dotenv__shell='bash'
@@ -382,31 +386,33 @@ dotenv__main() {
     else
         dotenv_load || return 1
     fi
+    # Bash and Zsh parse exec options. Dash treats -- as a command name.
+    case $1 in
+        -*)
+            if [ -n "${BASH_VERSINFO-}" ] || dotenv__is_zsh; then
+                # shellcheck disable=SC3038
+                exec -- "$@"
+            fi
+            ;;
+    esac
     exec "$@"
 }
 
-# POSIX has no standard sourced-file indicator. Use Zsh and Bash indicators
-# when available, and fall back to the supported executable names; callers
-# named dotenv or dotenv.sh in other shells must set DOTENV_SOURCE_ONLY=1.
+# POSIX has no standard sourced-file indicator. Other shells rely on the
+# executable name and DOTENV_SOURCE_ONLY when the caller has the same name.
 if [ "${DOTENV_SOURCE_ONLY-}" != 1 ]; then
-    if [ -n "${ZSH_VERSION-}" ]; then
-        case ${ZSH_EVAL_CONTEXT-} in
-            *:file*) ;;
-            *)
-                case ${0##*/} in
-                    dotenv|dotenv.sh) dotenv__main "$@"; exit "$?" ;;
+    case ${0##*/} in
+        dotenv|dotenv.sh)
+            if dotenv__is_zsh; then
+                case $ZSH_EVAL_CONTEXT in
+                    *:file*) return 0 ;;
                 esac
-                ;;
-        esac
-    elif [ -n "${BASH_VERSION-}" ]; then
-        if eval '[ "${BASH_SOURCE[0]-}" = "$0" ]'; then
-            case ${0##*/} in
-                dotenv|dotenv.sh) dotenv__main "$@"; exit "$?" ;;
-            esac
-        fi
-    else
-        case ${0##*/} in
-            dotenv|dotenv.sh) dotenv__main "$@"; exit "$?" ;;
-        esac
-    fi
+            elif [ -n "${BASH_VERSINFO-}" ] && (return 0 2>/dev/null); then
+                # In Bash, return succeeds when sourced even if $0 matches.
+                return 0
+            fi
+            dotenv__main "$@"
+            exit "$?"
+            ;;
+    esac
 fi

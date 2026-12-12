@@ -157,6 +157,12 @@ for test_special in RANDOM SECONDS OPTIND IFS PS4 BASH_ENV; do
     esac
 done
 if "$test_shell" -c '[ -n "${BASH_VERSION-}" ]'; then
+    expect 'Bash sourcing with a matching $0 leaves arguments alone' '--version|unset' \
+        env -i PATH="$PATH" DOTENV_FILE="$test_file" "$test_shell" -c \
+        '. "$0"; printf "%s|%s" "$1" "${VALUE-unset}"' "$test_root/dotenv.sh" --version
+    printf '%s\n' 'GOOD=new' 'POSIXLY_CORRECT=yes' > "$test_file"
+    expect 'Bash rejects POSIXLY_CORRECT without changing options or variables' 'old' \
+        source_run 'set +o posix; GOOD=old; . "$SCRIPT"; if dotenv_load --override 2>/dev/null || shopt -qo posix; then exit 1; fi; printf %s "$GOOD"'
     printf '%s\n' "VALUE=don't" > "$test_file"
     expect 'Bash keyword mode loads quietly and preserves apostrophes' "don't" \
         source_run '. "$SCRIPT"; set -k; dotenv_load && printf %s "$VALUE"'
@@ -207,6 +213,11 @@ expect 'no external tools needed at runtime' loaded env -i PATH=/nonexistent DOT
     "$test_shell" "$test_root/dotenv.sh" "$test_shell" -c 'printf %s "$VALUE"'
 expect 'command arguments are preserved' '<a b><><*><--flag>' run -- "$test_shell" -c \
     'printf "<%s>" "$@"' child 'a b' '' '*' --flag
+printf '%s\n' '#!/bin/sh' 'printf "<%s>" "$@"' > "$test_dir/-a"
+chmod +x "$test_dir/-a"
+expect 'separator protects a command named like an exec option' '<foo></bin/echo><guard>' \
+    env -i PATH="$test_dir:$PATH" DOTENV_FILE="$test_file" "$test_shell" "$test_root/dotenv.sh" \
+    -- -a foo /bin/echo guard
 if run "$test_shell" -c 'exit 37'; then test_status=0; else test_status=$?; fi
 expect 'command exit status is preserved' 37 printf '%s' "$test_status"
 if run "$test_shell" -c 'kill -TERM "$$"' 2>/dev/null; then test_status=0; else test_status=$?; fi
